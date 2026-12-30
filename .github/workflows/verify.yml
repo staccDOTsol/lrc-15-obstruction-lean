@@ -1,0 +1,69 @@
+name: Verify Lean and C++ Search
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lean 4.37.1 via elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.37.1
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Verify zero-import Lean proof and forbid unsafe tactics
+        run: |
+          lean --version
+          lean -DautoImplicit=false -DwarningAsError=true LRC15Obstruction.lean
+          python3 - <<'PY'
+          import pathlib, re, subprocess
+          s = pathlib.Path("LRC15Obstruction.lean").read_text()
+          code = re.sub(r"/-.*?-/", "", s, flags=re.S)
+          code = re.sub(r"--[^\n]*", "", code)
+          bad = re.findall(r"\b(?:sorry|admit|native_decide|sorryAx|axiom|unsafe|implemented_by|extern|set_option)\b", code)
+          assert not bad, f"Forbidden tokens: {bad}"
+          assert not re.search(r"^\s*import\s", code, flags=re.M), "Unexpected import"
+          names = re.findall(r"^(?:private\s+)?theorem\s+([A-Za-z0-9_']+)", code, flags=re.M)
+          ns_names = []
+          stack = []
+          for line in code.splitlines():
+              m_ns = re.match(r"^\s*namespace\s+(\S+)", line)
+              if m_ns:
+                  stack.append(m_ns.group(1))
+                  continue
+              m_end = re.match(r"^\s*end\s+(\S+)", line)
+              if m_end and stack:
+                  stack.pop()
+                  continue
+              m_th = re.match(r"^(?:private\s+)?theorem\s+([A-Za-z0-9_']+)", line)
+              if m_th:
+                  ns_names.append(".".join(stack + [m_th.group(1)]))
+          assert ns_names, "No theorems found"
+          audit = s + "\n" + "".join(f"#print axioms {n}\n" for n in ns_names)
+          r = subprocess.run(["lean", "-DautoImplicit=false", "--stdin"], input=audit, text=True, capture_output=True)
+          assert r.returncode == 0, r.stdout + r.stderr
+          allowed = {"propext", "Classical.choice", "Quot.sound"}
+          for line in r.stdout.splitlines():
+              if "does not depend on any axioms" in line:
+                  continue
+              if "depends on axioms:" in line:
+                  axs = {x.strip() for x in line.split("[", 1)[1].split("]", 1)[0].split(",") if x.strip()}
+                  assert axs <= allowed, f"Unexpected axioms: {line}"
+          print(f"Axiom audit PASS for {len(ns_names)} theorems")
+          PY
+
+      - name: Compile C++17 verifier and bind Bound50 certificate to Lean
+        run: |
+          g++ -O3 -std=c++17 -Wall -Wextra -Werror lrc15_forced_search.cpp -o /tmp/lrc15_search
+          /tmp/lrc15_search 50 --lean > /tmp/Bound50.lean
+          sed -n '/^namespace Certificate\.Bound50$/,/^end Certificate\.Bound50$/p' LRC15Obstruction.lean | diff -u - /tmp/Bound50.lean
+          /tmp/lrc15_search 50 --pack | tee /tmp/pack50.log
+          grep -q "covered=2250829575120 total=2250829575120 counterexamples=0" /tmp/pack50.log
+
+      - name: Verify SHA256SUMS.txt
+        run: sha256sum -c SHA256SUMS.txt

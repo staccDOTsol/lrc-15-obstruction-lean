@@ -2,11 +2,11 @@
 
 # lrc-15-obstruction-lean
 
-Standalone zero-Mathlib **Lean 4 (v4.37.1)** formalization of exact modular obstructions and Korkine-Zolotarev Flag Bound ratio certificates for the **Lonely Runner Conjecture at `n = 16` total runners (`k = 15` moving runners)**, together with a zero-float C++17 verifier applying those formally proved obstructions.
+Standalone zero-Mathlib **Lean 4 (v4.37.1)** formalization of exact modular obstructions and Korkine-Zolotarev Flag Bound ratio certificates for the **Lonely Runner Conjecture at `n = 16` total runners (`k = 15` moving runners)**, together with a C++17 verifier using integer arithmetic for all search decisions.
 
 ## State of the Art and Honest Scope
 
-This repo does **not** prove the Lonely Runner Conjecture for `n = 16`. It proves exact necessary conditions on any counterexample, certifies the exact Korkine-Zolotarev Flag Bound ratio condition across `4 <= k <= 25` (identifying the sharp cutoff at `k = 26`), and verifies zero counterexamples for all `15`-speed subsets of `{1, ..., 36}`.
+**Lean proves a rational witness for every list of at most 15 speeds in `1..50`.** The separate C++17 search covers all **159,518,999,862,720** subsets of 15 speeds in `1..64` with zero counterexamples. The unrestricted conjecture at `n = 16` remains outside these bounds.
 
 Prior milestones on arXiv (as of Dec 2026):
 - `n = 8` (`k = 7`): M. Rosenfeld, *Mathematics of Computation* (2026), `arXiv:2509.14111`.
@@ -18,7 +18,7 @@ Hence `n = 16` (`k = 15` moving runners) is the first open case on arXiv.
 
 ## Formally Proved in `LRC15Obstruction.lean`
 
-Zero imports, zero Mathlib, zero `set_option`, zero `sorry`, zero `native_decide`, zero errors/warnings under `lean -DautoImplicit=false` (`v4.37.1`). All `18/18` theorems depend only on subsets of `[propext, Classical.choice, Quot.sound]` (`7/18` zero axioms, `1/18` `[propext]`, `10/18` std-3):
+Lean 4.37.1 checks the file with `-DautoImplicit=false`, no imports, no option overrides and no warnings. Of 28 theorems, 7 use no axioms, 1 uses only `propext` and 20 use exactly `[propext, Classical.choice, Quot.sound]`.
 
 1. **`lrc_forced_divisor`** (universal): for any `n`, any `2 <= d <= n`, and any speed list `v` with no rational loneliness witness (`HasWitness n v`), some `x ∈ v` satisfies `d ∣ x`.
 2. **`lrc16_forced_div_all`, `lrc16_q16_forced`, `lrc16_prod_dvd_720720`**: every `n = 16` counterexample contains a multiple of every `d ∈ {2, ..., 16}`, hence `16 ∣ x` for some `x ∈ v`, and `lcm(2..16) = 720,720 ∣ listProd v`.
@@ -30,10 +30,22 @@ Zero imports, zero Mathlib, zero `set_option`, zero `sorry`, zero `native_decide
    - `kz_all_k_4_to_25_gt_4_3`: holds for every `k ∈ {4, ..., 25}` (`n ∈ {5, ..., 26}`).
    - `kz26_ratio_exact_at_10` & `kz26_fails_4_3`: sharp cutoff at `k = 26` (`n = 27`), where `c(27, 11) / c(27, 10) = 3123 / 2368` (`~1.31883 < 4 / 3`).
 6. **`lrc16_few_exception_params`** (ZERO axioms): exact `max_e = floor((d - 1) / ceil(2d / 16))` values for `d ∈ {2, 3, 5, 7, 11, 13}`.
+7. **`lrc_forced_folded_unit`** proves that for any `2 ≤ q ≤ 2*n`, a witness-free list without a multiple of `q` must represent every folded residue coprime to `q`. **`lrc16_p31_folded_perm`** proves that in a witness-free list of 15 entries with no multiple of 31, the folded speeds must be a permutation of `1..15`.
+8. **`lrc16_bounded_50`** proves `HasWitness 16 v` for lists of length at most 15 with every speed between 1 and 50. Repetitions are allowed. Lean checks all 296 rational masks and all 201 leaves by kernel reduction.
 
-## Exact Zero-Float C++17 Exhaustive Search (`lrc15_forced_search.cpp`)
+## Exact C++17 search
 
-Applies `lrc16_forced_div_all` pruning (every `d ∈ {2, ..., 16}` must divide some element of `v`) plus exact rational boundary-point witness checking (zero floating point) to all `15`-speed subsets of `{1, ..., M}`:
+At time `a/q`, a speed blocks the witness exactly when `16 * distMod q (a*x) < q`. Equality is safe. A counterexample must hit every such forbidden set. After including or excluding speeds, a branch closes if any unhit set is empty or if more pairwise disjoint unhit sets remain than available picks.
+
+`--pack` uses greedy packing. `--lean` searches for smaller proof trees and prints Lean declarations to stdout with counts on stderr. Both modes reject unresolved branches and check the sum of the subset counts at the leaves against `C(M,15)`. The C++ search through 64 is separate from the Lean proof through 50.
+
+| Mode | M | Subsets covered | Search nodes | Counterexamples |
+| --- | ---: | ---: | ---: | ---: |
+| `--lean` | 50 | 2,250,829,575,120 | 401 | 0 |
+| `--pack` | 50 | 2,250,829,575,120 | 24,871 | 0 |
+| `--pack` | 64 | 159,518,999,862,720 | 669,107 | 0 |
+
+The original numeric invocation still runs the forced-divisor search with exact boundary checks. Its historical results follow.
 
 | `M` | Total `C(M, 15)` | Forced-divisor sets checked | `pruned_uniq` | Counterexamples | Time |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -46,8 +58,11 @@ Applies `lrc16_forced_div_all` pruning (every `d ∈ {2, ..., 16}` must divide s
 
 ```bash
 lean -DautoImplicit=false LRC15Obstruction.lean
-g++ -O3 -std=c++17 lrc15_forced_search.cpp -o lrc15_forced_search
-./lrc15_forced_search 36
+work=$(mktemp -d)
+g++ -O3 -std=c++17 lrc15_forced_search.cpp -o "$work/search"
+"$work/search" 64 --pack
+"$work/search" 50 --lean > "$work/Bound50.lean"
+sed -n '/^namespace Certificate\.Bound50$/,/^end Certificate\.Bound50$/p' LRC15Obstruction.lean | cmp - "$work/Bound50.lean"
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
