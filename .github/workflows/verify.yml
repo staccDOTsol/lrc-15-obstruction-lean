@@ -5,15 +5,26 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Install Lean 4.37.1 via elan
+      - name: Use Lean 4.37.1 or install it via elan
+        shell: bash
         run: |
+          if lean --version 2>/dev/null | grep -Eq '^Lean \(version 4\.37\.1(,|\))'; then
+            echo "Using Lean 4.37.1 from PATH"
+            exit 0
+          fi
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.37.1
+          "$HOME/.elan/bin/lean" --version | grep -Eq '^Lean \(version 4\.37\.1(,|\))'
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
       - name: Verify zero-import Lean proof and forbid unsafe tactics
